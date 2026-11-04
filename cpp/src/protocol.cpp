@@ -48,14 +48,21 @@ std::array<uint8_t, AngleErrorMsg::kSize> encode(const AngleErrorMsg& m) {
     put(&b[24], m.el);
     put(&b[28], m.score);
     put(&b[32], m.latency_us);
-    put(&b[36], crc16Ccitt(b.data(), 36));
+    put(&b[36], m.box_cx);
+    put(&b[40], m.box_cy);
+    put(&b[44], m.box_w);
+    put(&b[48], m.box_h);
+    put(&b[52], crc16Ccitt(b.data(), 52));
     return b;
 }
 
 std::optional<AngleErrorMsg> decode(const uint8_t* data, std::size_t len) {
-    if (len != AngleErrorMsg::kSize || data[0] != 0xA5 || data[1] != 0x5A || data[2] != AngleErrorMsg::kVersion)
-        return std::nullopt;
-    if (get<uint16_t>(&data[36]) != crc16Ccitt(data, 36)) return std::nullopt;
+    if (len < 3 || data[0] != 0xA5 || data[1] != 0x5A) return std::nullopt;
+    const uint8_t ver = data[2];
+    const std::size_t expected = ver == 1 ? AngleErrorMsg::kSizeV1 : ver == 2 ? AngleErrorMsg::kSize : 0;
+    if (expected == 0 || len != expected) return std::nullopt;
+    const std::size_t body = expected - 2;
+    if (get<uint16_t>(&data[body]) != crc16Ccitt(data, body)) return std::nullopt;
     AngleErrorMsg m;
     m.valid = data[3] & 1;
     m.measured = data[3] & 2;
@@ -66,6 +73,12 @@ std::optional<AngleErrorMsg> decode(const uint8_t* data, std::size_t len) {
     m.el = get<float>(&data[24]);
     m.score = get<float>(&data[28]);
     m.latency_us = get<uint32_t>(&data[32]);
+    if (ver == 2) {
+        m.box_cx = get<float>(&data[36]);
+        m.box_cy = get<float>(&data[40]);
+        m.box_w = get<float>(&data[44]);
+        m.box_h = get<float>(&data[48]);
+    }
     return m;
 }
 

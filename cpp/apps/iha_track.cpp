@@ -7,6 +7,8 @@
 //   iha_track --engine m.engine --source rtsp://... [--max-frames N] [--udp ...]
 //   Ayri yakalama is parcacigi yalniz en son kareyi tutar; isleme yetismezse eski kareler
 //   atilir (gecikme birikmez, atilan kare sayisi raporlanir).
+//   --video-out udp://HOST:PORT islenen kareyi RTP/H.264 olarak yollar (yer istasyonu videosu).
+//   Hedef mesaji ayni kareden uretildigi icin kutu ile goruntu ayni kareye aittir.
 
 #include <atomic>
 #include <chrono>
@@ -134,6 +136,13 @@ struct Pipeline {
             m.el = static_cast<float>(a.el);
             m.score = t ? t->score : 0.f;
             m.latency_us = static_cast<uint32_t>(nowUs() - stamp_us);
+            if (t) {
+                const float iw = static_cast<float>(img.cols), ih = static_cast<float>(img.rows);
+                m.box_cx = t->box.cx() / iw;
+                m.box_cy = t->box.cy() / ih;
+                m.box_w = t->box.w / iw;
+                m.box_h = t->box.h / ih;
+            }
             const auto b = encode(m);
             udp->send(b.data(), b.size());
         }
@@ -146,6 +155,19 @@ struct Pipeline {
         return t;
     }
 };
+
+// udp://HOST:PORT -> dusuk gecikmeli RTP/H.264 gonderen GStreamer hatti; '!' iceren girdi aynen kullanilir.
+std::string videoOutPipeline(const std::string& spec) {
+    if (spec.find('!') != std::string::npos) return spec;
+    if (spec.rfind("udp://", 0) != 0) throw std::runtime_error("--video-out udp://HOST:PORT ya da GStreamer hatti olmali");
+    const std::string hp = spec.substr(6);
+    const auto colon = hp.rfind(':');
+    if (colon == std::string::npos) throw std::runtime_error("--video-out icin port yok: " + spec);
+    return "appsrc ! videoconvert ! video/x-raw,format=I420"
+           " ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=2000 key-int-max=30"
+           " ! video/x-h264,profile=baseline ! rtph264pay config-interval=1 pt=96"
+           " ! udpsink host=" + hp.substr(0, colon) + " port=" + hp.substr(colon + 1) + " sync=false async=false";
+}
 
 }  // namespace
 
@@ -228,6 +250,10 @@ int main(int argc, char** argv) try {
             cap.open(src, cv::CAP_ANY);
         if (!cap.isOpened()) throw std::runtime_error("kaynak acilamadi: " + src);
         const long max_frames = a.i("max-frames", 0);
+        cv::VideoWriter vout;
+        const std::string vout_spec = a.str("video-out", "");
+        double src_fps = cap.get(cv::CAP_PROP_FPS);
+        if (!(src_fps > 0 && src_fps < 240)) src_fps = 30;
         LatestFrame box;
         std::atomic<bool> done{false};
         std::thread grabber([&] {
@@ -248,6 +274,15 @@ int main(int argc, char** argv) try {
             io_stats.add("kuyruk_bekleme", static_cast<double>(nowUs() - stamp) / 1000.0);
             const auto t = pipe.step(img, stamp, nullptr, nullptr);
             ++frames;
+            if (!vout_spec.empty()) {
+                // Mesaj gonderildikten sonra: hat gecikmesi olcumune kodlama girmez.
+                Stopwatch vw;
+                if (!vout.isOpened() &&
+                    !vout.open(videoOutPipeline(vout_spec), cv::CAP_GSTREAMER, 0, src_fps, img.size(), true))
+                    throw std::runtime_error("video cikisi acilamadi: " + vout_spec);
+                vout.write(img);
+                io_stats.add("video_cikis", vw.lap());
+            }
             if (t && frames % 30 == 0)
                 std::fprintf(stderr, "kare %ld: hedef #%d (%.0f, %.0f)\n", frames, t->track_id, t->box.cx(), t->box.cy());
             if (max_frames && frames >= max_frames) break;

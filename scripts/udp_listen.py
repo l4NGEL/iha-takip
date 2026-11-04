@@ -1,4 +1,5 @@
-"""Gimbal tarafini taklit eden alici: aci hatasi mesajlarini (38 bayt, CRC-16/CCITT) cozer.
+"""Gimbal tarafini taklit eden alici: hedef mesajlarini (surum 2: 54 bayt,
+surum 1: 38 bayt; CRC-16/CCITT) cozer.
 
   python3 scripts/udp_listen.py --port 5600 --count 300 --json results/udp_rx.json
 """
@@ -22,13 +23,17 @@ def crc16_ccitt(data: bytes) -> int:
 
 
 def decode(b: bytes) -> dict | None:
-    if len(b) != 38 or b[0] != 0xA5 or b[1] != 0x5A or b[2] != 1:
+    size = {1: 38, 2: 54}.get(b[2]) if len(b) >= 3 else None
+    if size is None or len(b) != size or b[0] != 0xA5 or b[1] != 0x5A:
         return None
-    if struct.unpack_from("<H", b, 36)[0] != crc16_ccitt(b[:36]):
+    if struct.unpack_from("<H", b, size - 2)[0] != crc16_ccitt(b[:size - 2]):
         return None
     seq, stamp, tid, az, el, score, lat = struct.unpack_from("<IQifffI", b, 4)
-    return {"valid": bool(b[3] & 1), "measured": bool(b[3] & 2), "seq": seq, "stamp_us": stamp, "track_id": tid,
-            "az_deg": math.degrees(az), "el_deg": math.degrees(el), "score": score, "latency_us": lat}
+    m = {"version": b[2], "valid": bool(b[3] & 1), "measured": bool(b[3] & 2), "seq": seq, "stamp_us": stamp,
+         "track_id": tid, "az_deg": math.degrees(az), "el_deg": math.degrees(el), "score": score, "latency_us": lat}
+    if b[2] == 2:
+        m["box"] = list(struct.unpack_from("<ffff", b, 36))  # cx, cy, w, h; kareye oranla
+    return m
 
 
 def main() -> None:

@@ -16,10 +16,10 @@ açı hatasına çeviren uçtan uca görüntü işleme hattı.
                                                              telafisi)          (+ gecikme telafisi)
                                                                                       │
                                                                                       ▼
-                                                                     UDP, 38 baytlık CRC'li mesaj
+                                                                     UDP, 54 baytlık CRC'li mesaj
                                                                                       │
                                                                                       ▼
-                                                                     gimbal (benzetim: PID + 2 eksen)
+                                                  gimbal (benzetim: PID + 2 eksen) · yer istasyonu
 ```
 
 - **Model eğitimi (Python):** YOLO26, [Anti-UAV410](https://github.com/HwangBo94/Anti-UAV410) termal
@@ -27,7 +27,7 @@ açı hatasına çeviren uçtan uca görüntü işleme hattı.
 - **Çalışma zamanı hattı (C++17):** Python içermez. CUDA ön işleme, TensorRT, takip, açı hatası, UDP ve
   aşama aşama gecikme ölçümü bu katmanda.
 - **Çekirdek kütüphane:** Takip, açı hatası, PID, protokol, UDP ve optik akışla kamera hareketi kestirimi
-  GPU olmadan derlenir. CI'da `-Werror`, ASan ve UBSan ile 57 GoogleTest koşar.
+  GPU olmadan derlenir. CI'da `-Werror`, ASan ve UBSan ile 59 GoogleTest koşar.
 
 ## Sonuçlar
 
@@ -147,6 +147,35 @@ Tablodaki değerler RMS işaretleme hatası.
 
 ![gimbal benzetimi](docs/gimbal_sim.png)
 
+## Yer istasyonuna bağlama
+
+![Yer istasyonu: termal videoda hedef kutusu ve otomatik gimbal takibi](docs/hedef_takip_gcs.gif)
+
+Hat, Qt 6 / QML ile yazılmış [yer-istasyonu-qt](https://github.com/l4NGEL/yer-istasyonu-qt)
+ile birlikte çalışır. Her işlenen kare için iki şey gider:
+
+- **Hedef mesajı** (UDP 5700, `cpp/include/iha/protocol.hpp`): sürüm 2, 54 bayt, CRC-16/CCITT.
+  Sürüm 1'deki açı hatası alanlarına kareye oranlanmış hedef kutusu eklendi. Yer istasyonu
+  kutuyu hangi çözünürlükte gösterirse göstersin doğrudan çizebiliyor. Çözücü sürüm 1'i hâlâ kabul ediyor.
+- **İşlenen kare** (`--video-out udp://HOST:5600`): x264 `zerolatency` ile RTP/H.264. Kodlama, mesaj
+  gönderildikten sonra yapılıyor, bu yüzden hat gecikmesi ölçümüne girmiyor. Kare başına p50 0.18 ms.
+
+Yer istasyonu kutuyu videonun üstüne çiziyor, açı hatasını ve hat gecikmesini gösteriyor.
+"Otomatik takip" açılınca açı hatasını `MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW` komutuna çeviriyor.
+Kayıtlı video sabit bir kamera gibi davrandığı için demo yer istasyonunun "sabit kamera →
+gimbal" (slew-to-cue) kipinde çalışıyor.
+
+İki deponun aynı baytlarda anlaştığı, bağımsız bir Python gerçeklemesiyle üretilmiş ortak bir
+altın bayt dizisiyle test ediliyor (`MatchesIndependentGoldenBytesV2`).
+
+Ölçüm (RTX 2080, 1489 karelik test dizisi, SITL + yer istasyonu aynı makinede Docker'da):
+29.6 kare/sn, 30 Hz hedef mesajı, görüntüden mesaja p50 ~7 ms, yer istasyonunda 1250 mesajda
+reddedilen ve kayıp 0.
+
+```bash
+scripts/demo_gcs.sh 3700000000002_132726_2 127.0.0.1   # yer istasyonu tarafı: o deponun README'si
+```
+
 ## Yol boyunca bulunanlar
 
 - **Yapışkan hedef kilidi takibi bozuyordu.** İlk tasarımda kilitli takip, eşleşmesiz kaldığında da birkaç kare
@@ -211,6 +240,7 @@ cmake -S cpp -B build -DIHA_WITH_TRT=OFF && cmake --build build && ctest --test-
 
 `iha_track --source` bir video dosyası, RTSP adresi ya da `!` içeren bir GStreamer hattı alır.
 `--cmc` görüntüden kamera hareketi telafisini, `--out-score 0.5` yanlış alarmı azaltan çıkış kapısını açar.
+`--video-out udp://HOST:PORT` işlenen kareyi RTP/H.264 olarak yollar (yer istasyonu için).
 Takip ayarını çevrimdışı yeniden kurmak için:
 
 ```bash
