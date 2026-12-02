@@ -1,0 +1,25 @@
+{
+  "input": "1920x1080 -> 640x640", "scale": 0.3333, "iters": 3000,
+  "opencl_device": "NVIDIA GeForce RTX 2080 (NVIDIA CUDA)",
+  "cuda_device": "NVIDIA GeForce RTX 2080",
+  "cpu_ref": {"p50_ms": 6.445},
+  "opencl": {
+    "upload": {"p50_ms": 0.8477, "p99_ms": 1.6140},
+    "kernel": {"p50_ms": 0.0228, "p99_ms": 0.0397},
+    "kernel_batch500": {"median_ms": 0.0264},
+    "download": {"p50_ms": 0.7642, "p99_ms": 1.5588},
+    "wall": {"p50_ms": 2.1334, "p99_ms": 3.7905}
+  },
+  "cuda": {
+    "upload": {"p50_ms": 0.7699, "p99_ms": 1.4951},
+    "kernel": {"p50_ms": 0.0747, "p99_ms": 0.2840},
+    "kernel_batch500": {"median_ms": 0.0289},
+    "download": {"p50_ms": 0.8054, "p99_ms": 1.7683},
+    "wall": {"p50_ms": 1.8950, "p99_ms": 3.3004}
+  },
+  "diff": {
+    "opencl_vs_cpu": {"max_abs": 0, "max_abs_uint8_levels": 0, "bit_diff": 0, "n": 1228800},
+    "cuda_vs_cpu": {"max_abs": 0, "max_abs_uint8_levels": 0, "bit_diff": 0, "n": 1228800},
+    "opencl_vs_cuda": {"max_abs": 0, "max_abs_uint8_levels": 0, "bit_diff": 0, "n": 1228800}
+  }
+}

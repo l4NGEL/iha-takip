@@ -4,17 +4,6 @@
 
 namespace iha {
 
-Letterbox Letterbox::compute(int src_w, int src_h, int dst_w, int dst_h) {
-    Letterbox lb;
-    lb.scale = fminf(static_cast<float>(dst_w) / src_w, static_cast<float>(dst_h) / src_h);
-    lb.new_w = static_cast<int>(lroundf(src_w * lb.scale));
-    lb.new_h = static_cast<int>(lroundf(src_h * lb.scale));
-    const float dw = (dst_w - lb.new_w) / 2.f, dh = (dst_h - lb.new_h) / 2.f;
-    lb.left = static_cast<int>(lroundf(dw - 0.1f));
-    lb.top = static_cast<int>(lroundf(dh - 0.1f));
-    return lb;
-}
-
 namespace {
 
 __global__ void letterboxKernel(const uint8_t* __restrict__ src, int src_w, int src_h, int src_pitch,

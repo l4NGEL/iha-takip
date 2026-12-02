@@ -11,23 +11,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Bagimliliklar
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build g++ libeigen3-dev libgtest-dev libopencv-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build g++ libeigen3-dev libgtest-dev libopencv-dev ocl-icd-opencl-dev opencl-headers pocl-opencl-icd
       - name: Derle
-        run: cmake -S cpp -B build -G Ninja -DIHA_WITH_TRT=OFF && cmake --build build
+        # OpenCL testleri PoCL ile CPU uzerinde kosar (GPU yok).
+        run: cmake -S cpp -B build -G Ninja -DIHA_WITH_TRT=OFF -DIHA_WITH_OPENCL=ON && cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
       - name: Gimbal benzetimi (duman testi)
         run: ./build/gimbal_sim --seeds 2
+      - name: OpenCL on isleme (duman testi)
+        run: ./build/preprocess_bench --w 1920 --h 1080 --iters 20
 
   core-cpp-sanitizers:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Bagimliliklar
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build g++ libeigen3-dev libgtest-dev libopencv-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build g++ libeigen3-dev libgtest-dev libopencv-dev ocl-icd-opencl-dev opencl-headers pocl-opencl-icd
       - name: ASan + UBSan
         run: |
-          cmake -S cpp -B build -G Ninja -DIHA_WITH_TRT=OFF -DCMAKE_BUILD_TYPE=Debug \
+          cmake -S cpp -B build -G Ninja -DIHA_WITH_TRT=OFF -DIHA_WITH_OPENCL=ON -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
           cmake --build build
           ctest --test-dir build --output-on-failure

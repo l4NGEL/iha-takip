@@ -8,6 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(IHA_WITH_TRT "TensorRT + CUDA dedektor ve canli hat" ON)
 option(IHA_BUILD_TESTS "GoogleTest birim testleri" ON)
 option(IHA_WITH_OPENCV "OpenCV ile goruntuden kuresel hareket kestirimi (iha_vision)" ON)
+option(IHA_WITH_OPENCL "OpenCL letterbox on islemesi (CUDA cekirdeginin tasinabilir esi)" OFF)
 option(IHA_WERROR "Uyarilari hata say" ON)
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -31,6 +32,7 @@ add_library(iha_core
   src/protocol.cpp
   src/latency.cpp
   src/sequence_io.cpp
+  src/letterbox.cpp
 )
 target_include_directories(iha_core PUBLIC include)
 target_link_libraries(iha_core PUBLIC Eigen3::Eigen)
@@ -60,6 +62,19 @@ if(IHA_WITH_OPENCV)
   add_executable(motion_dump apps/motion_dump.cpp)
   target_link_libraries(motion_dump PRIVATE iha_vision)
   target_compile_options(motion_dump PRIVATE ${IHA_WARN})
+endif()
+
+# --- OpenCL on isleme (GPU ya da PoCL ile CPU) ---
+if(IHA_WITH_OPENCL)
+  find_package(OpenCL REQUIRED)
+  add_library(iha_ocl ocl/ocl_preprocess.cpp)
+  target_include_directories(iha_ocl PUBLIC include PRIVATE ocl)
+  target_link_libraries(iha_ocl PUBLIC iha_core OpenCL::OpenCL)
+  target_compile_options(iha_ocl PRIVATE ${IHA_WARN})
+
+  add_executable(preprocess_bench apps/preprocess_bench.cpp)
+  target_link_libraries(preprocess_bench PRIVATE iha_ocl)
+  target_compile_options(preprocess_bench PRIVATE ${IHA_WARN})
 endif()
 
 # --- TensorRT dedektor + canli hat ---
@@ -99,6 +114,12 @@ if(IHA_WITH_TRT)
 
   add_executable(preprocess_check apps/preprocess_check.cpp)
   target_link_libraries(preprocess_check PRIVATE iha_trt ${OpenCV_LIBS})
+
+  # CUDA varsa olcum programi iki yolu ayni girdide karsilastirir.
+  if(IHA_WITH_OPENCL)
+    target_link_libraries(preprocess_bench PRIVATE iha_trt)
+    target_compile_definitions(preprocess_bench PRIVATE IHA_BENCH_CUDA)
+  endif()
 endif()
 
 if(IHA_BUILD_TESTS)
@@ -118,6 +139,10 @@ if(IHA_BUILD_TESTS)
   if(IHA_WITH_OPENCV)
     target_sources(iha_tests PRIVATE tests/test_global_motion.cpp)
     target_link_libraries(iha_tests PRIVATE iha_vision)
+  endif()
+  if(IHA_WITH_OPENCL)
+    target_sources(iha_tests PRIVATE tests/test_ocl_preprocess.cpp)
+    target_link_libraries(iha_tests PRIVATE iha_ocl)
   endif()
   target_compile_options(iha_tests PRIVATE ${IHA_WARN})
   include(GoogleTest)

@@ -27,7 +27,9 @@ açı hatasına çeviren uçtan uca görüntü işleme hattı.
 - **Çalışma zamanı hattı (C++17):** Python içermez. CUDA ön işleme, TensorRT, takip, açı hatası, UDP ve
   aşama aşama gecikme ölçümü bu katmanda.
 - **Çekirdek kütüphane:** Takip, açı hatası, PID, protokol, UDP ve optik akışla kamera hareketi kestirimi
-  GPU olmadan derlenir. CI'da `-Werror`, ASan ve UBSan ile 59 GoogleTest koşar.
+  GPU olmadan derlenir. CI'da `-Werror`, ASan ve UBSan ile 66 GoogleTest koşar.
+- **OpenCL ön işleme:** CUDA letterbox çekirdeğinin taşınabilir eşi (`-DIHA_WITH_OPENCL=ON`). NVIDIA dışı
+  GPU'larda ve CPU'da (PoCL) aynı girdiyi üretir; CI'da PoCL ile CPU üzerinde test edilir.
 
 ## Sonuçlar
 
@@ -108,6 +110,33 @@ SA, kare başına şöyle hesaplanır:
 - **CUDA ön işleme:** Ultralytics `LetterBox` + numpy referansıyla **bit düzeyinde aynı**; en büyük fark 0.0.
 - **TensorRT FP16 ile ONNX Runtime FP32 (200 kare):** En iyi kutunun IoU'su ortalama 0.988, en kötü 0.968.
   Skor farkı en fazla 0.0045. Eşik kararı 200 karenin hepsinde aynı.
+
+### OpenCL ön işleme: CUDA ile karşılaştırma
+
+CUDA çekirdeği (`cpp/trt/preprocess.cu`) OpenCL C'ye taşındı (`cpp/ocl/`). İki çekirdek aynı formülü
+kullanıyor; OpenCL tarafında `FP_CONTRACT` kapalı ve bölme IEEE (`-cl-fp32-correctly-rounded-divide-sqrt`).
+`preprocess_bench` aynı kareyi CPU referansı, OpenCL ve CUDA ile işleyip çıktıları karşılaştırıyor.
+RTX 2080, Windows, 3000 tekrar (`results/opencl/`):
+
+| | 640×512 (Anti-UAV karesi, ölçek 1) | 1920×1080 (ölçek 1/3, ara değerleme) |
+|---|---|---|
+| OpenCL ↔ CUDA ↔ CPU, farklı eleman | **0 / 1.228.800** | **0 / 1.228.800** |
+| OpenCL ↔ Ultralytics `LetterBox` | en büyük fark 0.0 | — |
+| Çekirdek, art arda 500 başlatma ortalaması, OpenCL | 0.020 ms | 0.027 ms |
+| Çekirdek, art arda 500 başlatma ortalaması, CUDA | 0.019 ms | 0.026 ms |
+| Tek başlatma p50, OpenCL / CUDA (olay ölçümü) | 0.015 / 0.08 ms | 0.025 / 0.11 ms |
+| Tek iş parçacıklı CPU referansı p50 | ~7 ms | ~5 ms |
+
+- **Çekirdekler aynı hızda.** Tek başlatmada CUDA yavaş görünüyor, ama bu ölçüm yönteminden geliyor:
+  OpenCL profilleme olayı yalnız çekirdeğin cihazda çalıştığı süreyi, Windows'taki CUDA olayları ise
+  gönderim gecikmesini de sayıyor. Art arda 500 başlatmada bu pay sönünce iki sayı birbirine yaklaşıyor.
+  Nsight Compute ile doğrudan ölçüm yönetici izni gerektirdiği için yapılamadı.
+- **Zamanın çoğu çekirdekte değil, kopyalamada.** 640×640×3 float çıktının sayfalanmış belleğe indirilmesi
+  ~0.8 ms. Canlı hatta çıktı GPU'da kalıp doğrudan TensorRT'ye gidiyor, bu yüzden orada bu bedel yok.
+- **PoCL (i9-9880H, CPU):** Çıktı CPU referansıyla yine bit düzeyinde aynı. Çekirdek 1920×1080'de
+  ~1 ms, yani tek iş parçacıklı referanstan ~5–7 kat hızlı.
+- **Kapsam:** Yalnız ön işleme taşındı; TensorRT çıkarımı CUDA'ya bağlı kalıyor. OpenCL yolu, CUDA olmayan
+  bir hızlandırıcıda ön işlemeyi başka bir çıkarım motoruyla (ör. OpenVINO, ONNX Runtime) birleştirmek için.
 
 ### INT8: denendi, kullanılmadı
 
@@ -233,8 +262,9 @@ scripts/docker_trt.sh "cmake -S cpp -B cpp/build-trt -G Ninja && cmake --build c
 scripts/docker_trt.sh "cpp/build-trt/trt_build --onnx checkpoints/yolo26s-p2_antiuav.onnx --out checkpoints/m_fp16.engine --precision fp16"
 scripts/docker_trt.sh "cpp/build-trt/iha_track --engine checkpoints/m_fp16.engine --root /data/antiuav410/test --out-dir results/trk/test --udp 127.0.0.1:5600 --high-thr 0.3 --new-thr 0.4 --min-hits 1 --coast 5 --stats results/latency.json"
 
-# GPU'suz çekirdek (CI ile aynı)
-cmake -S cpp -B build -DIHA_WITH_TRT=OFF && cmake --build build && ctest --test-dir build
+# GPU'suz çekirdek (CI ile aynı; OpenCL için ocl-icd-opencl-dev + pocl-opencl-icd ya da GPU sürücüsü)
+cmake -S cpp -B build -DIHA_WITH_TRT=OFF -DIHA_WITH_OPENCL=ON && cmake --build build && ctest --test-dir build
+./build/preprocess_bench --w 1920 --h 1080          # OpenCL ↔ CPU referansı (TRT açıksa CUDA da)
 ./build/gimbal_sim --seeds 20 --latency-ms 6
 ```
 
@@ -255,8 +285,9 @@ python scripts/tune_tracker.py --dets results/trk/dets_val_fp16 --split val --ou
 | `src/iha_takip/`, `scripts/` | Veri dönüştürme, eğitim, tespit ve takip değerlendirmesi, bootstrap, parite |
 | `cpp/include/iha/`, `cpp/src/` | Çekirdek: Kalman, Macar atama, ByteTrack, açı hatası, PID, gimbal ekseni, protokol, UDP |
 | `cpp/trt/` | CUDA letterbox kerneli, TensorRT dedektörü |
+| `cpp/ocl/` | OpenCL letterbox çekirdeği ve sarmalayıcısı (CUDA'nın taşınabilir eşi) |
 | `cpp/src_vision/` | Optik akışla küresel kamera hareketi kestirimi (OpenCV) |
-| `cpp/apps/` | `iha_track` (canlı hat), `iha_track_offline`, `motion_dump`, `trt_build` (FP16/INT8), `gimbal_sim` |
+| `cpp/apps/` | `iha_track` (canlı hat), `iha_track_offline`, `motion_dump`, `trt_build` (FP16/INT8), `gimbal_sim`, `preprocess_bench` |
 | `results/` | Bütün sayıların JSON kaynakları |
 
 ## Atıf
